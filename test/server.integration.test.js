@@ -51,7 +51,8 @@ test('real Hugo conflict, alternate port, mode switch, reattachment and owned-on
 
   const host = {
     ...vscode,
-    workspace: { isTrusted: true }, Uri: { parse: value => value },
+    workspace: { isTrusted: true, getConfiguration: () => ({ get: () => undefined }) },
+    Uri: { parse: value => value },
     commands: { executeCommand() {} },
     window: {
       terminals: terminalList,
@@ -104,7 +105,7 @@ test('real Hugo conflict, alternate port, mode switch, reattachment and owned-on
   for (const item of contexts[0].subscriptions) item.dispose();
   const restored = makeController();
   await restored.reattachHugoTerminal();
-  assert.equal(view.description, 'Running ●');
+  assert.equal(view.description, 'Running');
   assert.equal(restored.getPort(), port);
   assert.equal(await restored.isAvailable(), true);
   assert.equal(await restored.ensureHugoServer(getProjectRoot(), { report() {} }), true);
@@ -120,7 +121,7 @@ test('real Hugo conflict, alternate port, mode switch, reattachment and owned-on
     assert.equal(await response.text(), 'external-service');
     host.window.showWarningMessage = async () => 'Use Existing';
     assert.equal(await restored.ensureHugoServer(getProjectRoot(), { report() {} }), true);
-    assert.equal(view.description, 'External (mode unknown) ●');
+    assert.equal(view.description, 'External (mode unknown)');
     await restored.stopServer();
     assert.equal(await isPortOpen(1313), true);
   }

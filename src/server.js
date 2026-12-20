@@ -1,9 +1,13 @@
 const { randomUUID } = require('node:crypto');
-const { runHugo, externalServerChoices } = require('./hugo');
+const { runHugo, configuredHugoExecutable, externalServerChoices } = require('./hugo');
 const network = require('./network');
 
 const HUGO_PORT = 1313;
 const SESSION_KEY = 'blogExplorer.serverSession';
+
+function isValidPort(port) {
+  return Number.isInteger(port) && port >= 1024 && port <= 65535;
+}
 
 function createServerController(vscode, {
   getProjectRoot, isPortOpen = network.isPortOpen, isHttpReady = network.isHttpReady,
@@ -25,20 +29,30 @@ function createServerController(vscode, {
   let monitoring = false;
   const changeEmitter = new vscode.EventEmitter();
 
-  const currentPort = () => session?.port || HUGO_PORT;
+  function configuredPort(projectRoot) {
+    const port = vscode.workspace.getConfiguration('blogExplorer', projectRoot).get('serverPort');
+    return isValidPort(port) ? port : HUGO_PORT;
+  }
+
+  const currentPort = () => session?.port ?? configuredPort(getProjectRoot());
   const origin = () => `http://localhost:${currentPort()}`;
   const terminalAlive = () => Boolean(hugoTerminal && hugoTerminal.exitStatus === undefined);
   const sessionLabel = () => session?.kind === 'external'
     ? 'External (mode unknown)'
-    : session?.drafts ? 'Debug (drafts)' : 'Running';
+    : session?.drafts ? 'Running with Drafts' : 'Running';
 
   function persist() { return stateStore?.update(SESSION_KEY, session); }
 
   function updateServerStatus() {
     const label = transientLabel || (ready ? sessionLabel() : undefined);
-    if (serverView) serverView.description = label ? (transientLabel ? label : `${label} ●`) : 'Stopped';
+    if (serverView) serverView.description = label;
     serverProvider.refresh();
     void vscode.commands.executeCommand('setContext', 'blogExplorerServerRunning', terminalAlive() || starting);
+    let mode;
+    if (ready && !transientLabel && session.kind === 'owned') {
+      mode = session.drafts ? 'drafts' : 'normal';
+    }
+    void vscode.commands.executeCommand('setContext', 'blogExplorerServerMode', mode);
     if (statusBarItem) {
       statusBarItem.text = transientLabel ? `$(sync~spin) Hugo: ${label}` : `$(pulse) Hugo: ${label}`;
       if (label) statusBarItem.show();
@@ -54,30 +68,40 @@ function createServerController(vscode, {
     }
     refresh() { this.changeEmitter.fire(undefined); }
     getTreeItem(element) { return element; }
+    createStartItem(title, drafts = false) {
+      const command = drafts ? 'blogExplorer.startDebugServer' : 'blogExplorer.startServer';
+      const item = new vscode.TreeItem(title, vscode.TreeItemCollapsibleState.None);
+      item.id = command;
+      item.iconPath = new vscode.ThemeIcon(drafts ? 'debug-start' : 'play');
+      item.command = { command, title };
+      return item;
+    }
     getChildren(element) {
-      if (element) return [];
-      const item = new vscode.TreeItem(
-        transientLabel || (ready ? `${sessionLabel()} — ${origin()}` : 'Start Hugo Server'),
-        vscode.TreeItemCollapsibleState.None
-      );
-      item.iconPath = new vscode.ThemeIcon(transientLabel ? 'sync~spin' : ready ? 'pulse' : 'play');
-      if (!transientLabel) {
-        if (ready) {
-          item.command = { command: 'vscode.open', title: 'Open in Browser', arguments: [vscode.Uri.parse(origin())] };
-          if (session.kind === 'external') item.tooltip = 'Using an external HTTP service. Its project and Hugo mode are unknown. Stop only controls Hugo Desk’s own server.';
-        } else {
-          item.description = 'Stopped';
-          item.command = { command: 'blogExplorer.startServer', title: 'Start Hugo Server' };
-        }
+      if (element || transientLabel) return [];
+      const items = [];
+      if (ready) {
+        const url = origin();
+        const item = new vscode.TreeItem(url, vscode.TreeItemCollapsibleState.None);
+        item.iconPath = new vscode.ThemeIcon('link-external');
+        item.command = { command: 'vscode.open', title: 'Open in Browser', arguments: [vscode.Uri.parse(url)] };
+        item.tooltip = session.kind === 'external'
+          ? 'Open the external service in a browser. Its project and Hugo mode are unknown.'
+          : 'Open Hugo preview in a browser';
+        if (session.kind === 'owned') return [item];
+        items.push(item);
       }
-      return [item];
+
+      return [...items,
+        this.createStartItem('Start Hugo Server'),
+        this.createStartItem('Start Hugo Server with Drafts', true)
+      ];
     }
   }
   const serverProvider = new ServerStatusProvider();
 
   function validSession(value, projectRoot) {
     return value && value.project === projectRoot.fsPath
-      && Number.isInteger(value.port) && value.port >= 1024 && value.port <= 65535
+      && isValidPort(value.port)
       && (value.kind === 'external' || (value.kind === 'owned' && typeof value.name === 'string'
         && /^Hugo Desk [0-9a-f-]{36} \(\d+\)( drafts)?$/.test(value.name)));
   }
@@ -147,8 +171,9 @@ function createServerController(vscode, {
     transientLabel = 'Starting…';
     updateServerStatus();
     try {
-      let port = currentPort();
+      let port = configuredPort(projectRoot);
       if (session?.kind === 'owned' && terminalAlive()) {
+        port = session.port;
         const available = await isAvailable();
         if (!active()) return false;
         if (available && session.drafts === args.includes('-D')) { ready = true; return true; }
@@ -191,7 +216,10 @@ function createServerController(vscode, {
         } while (occupied);
       }
 
-      await runHugoCommand(['version'], projectRoot.fsPath);
+      // The version check turns a missing or unrunnable Hugo into one clear
+      // error before a terminal opens. The terminal then runs the same file.
+      const executable = configuredHugoExecutable(vscode);
+      await runHugoCommand(['version'], projectRoot.fsPath, { executable });
       if (!active()) return false;
       transientLabel = 'Starting…';
       session = {
@@ -202,10 +230,15 @@ function createServerController(vscode, {
       await persist();
       if (!active()) return false;
       progress.report({ message: `Starting Hugo on port ${port}…` });
+      const shellArgs = [
+        'server', ...args, '--port', String(port), '--bind', '127.0.0.1',
+        '--environment', 'development', '--renderToMemory'
+      ];
+      const settings = vscode.workspace.getConfiguration('blogExplorer', projectRoot);
+      if (settings.get('disableFastRender') === true) shellArgs.push('--disableFastRender');
       // Direct executable + argument array avoids OS/shell quoting differences.
       const terminal = vscode.window.createTerminal({
-        name: session.name, cwd: projectRoot.fsPath, shellPath: 'hugo',
-        shellArgs: ['server', ...args, '--port', String(port), '--bind', '127.0.0.1', '--environment', 'development', '--renderToMemory']
+        name: session.name, cwd: projectRoot.fsPath, shellPath: executable, shellArgs
       });
       hugoTerminal = terminal;
       updateServerStatus();

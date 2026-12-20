@@ -20,7 +20,7 @@ exports.run = async function run() {
   const workspaceState = { get: key => saved.get(key), update: async (key, value) => saved.set(key, value) };
   const external = http.createServer((_request, response) => response.end('external-service'));
   const disposable = { dispose() {} };
-  let ownsExternal = false;
+  let conflict;
   let view;
   let panel;
   let preview;
@@ -41,7 +41,7 @@ exports.run = async function run() {
       showInformationMessage: vscode.window.showInformationMessage,
       createTreeView: () => view = { ...disposable },
       createStatusBarItem: () => ({ ...disposable, show() {}, hide() {} }),
-      showWarningMessage: async (_message, first) => first,
+      showWarningMessage: async (message, first) => { conflict = message; return first; },
       showErrorMessage: message => { throw new Error(message); },
       withProgress: (_options, task) => task({ report() {} }),
       createTerminal(options) {
@@ -64,18 +64,23 @@ exports.run = async function run() {
   const getProjectRoot = () => vscode.Uri.file(root);
   try {
     await fs.cp(path.join(__dirname, '../fixtures/site'), root, { recursive: true });
-    try {
-      external.listen(1313, '127.0.0.1');
-      await once(external, 'listening');
-      ownsExternal = true;
-    } catch (error) { if (error.code !== 'EADDRINUSE') throw error; }
+    external.listen(0, '127.0.0.1');
+    await once(external, 'listening');
+    const preferredPort = external.address().port;
+    const settings = vscode.workspace.getConfiguration('blogExplorer', getProjectRoot());
+    assert.equal(settings.inspect('serverPort').defaultValue, 1313);
+    assert.equal(settings.inspect('disableFastRender').defaultValue, false);
+    await settings.update('serverPort', preferredPort, vscode.ConfigurationTarget.Global);
+    await settings.update('disableFastRender', true, vscode.ConfigurationTarget.Global);
 
     server = createServerController(host, { getProjectRoot });
     server.initialize(makeContext());
     assert.equal(await server.ensureHugoServer(getProjectRoot(), { report() {} }, ['-D']), true);
     const port = server.getPort();
-    assert.notEqual(port, 1313);
+    assert.ok(conflict?.startsWith(`Port ${preferredPort} is already in use.`));
+    assert.notEqual(port, preferredPort);
     assert.equal(terminals[0].creationOptions.shellPath, 'hugo');
+    assert.ok(terminals[0].creationOptions.shellArgs.includes('--disableFastRender'));
     const resolver = new HugoPreviewResolver();
     const draft = path.join(root, 'content/posts/draft.md');
     const draftPath = await resolver.resolve(root, draft);
@@ -97,6 +102,7 @@ exports.run = async function run() {
     assert.equal(server.getPort(), port);
     assert.equal((await fetch(url)).status, 404);
     assert.equal(terminals.length, 2);
+    assert.ok(terminals[1].creationOptions.shellArgs.includes('--disableFastRender'));
 
     // Simulate controller reactivation while keeping the editor's real terminal.
     for (const context of contexts) for (const item of context.subscriptions) item.dispose();
@@ -104,7 +110,7 @@ exports.run = async function run() {
     restored.initialize(makeContext());
     server = restored;
     await restored.reattachHugoTerminal();
-    assert.equal(view.description, 'Running ●');
+    assert.equal(view.description, 'Running');
     assert.equal(restored.getPort(), port);
     assert.equal(await restored.ensureHugoServer(getProjectRoot(), { report() {} }), true);
     assert.equal(terminals.length, 2);
@@ -113,14 +119,14 @@ exports.run = async function run() {
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     assert.equal(await isPortOpen(port), false);
-    assert.equal(await isPortOpen(1313), true);
-    console.log(`EDITOR_SMOKE_OK ${process.platform}: real Hugo terminal, alternate port ${port}, draft/normal, webview script/CSP, reattachment, owned-only stop`);
+    assert.equal(await isPortOpen(preferredPort), true);
+    console.log(`EDITOR_SMOKE_OK ${process.platform}: real Hugo terminal, configured port ${preferredPort}, alternate port ${port}, full rebuild in draft/normal, webview script/CSP, reattachment, owned-only stop`);
   } finally {
     panel?.dispose();
     await server?.stopServer();
     for (const terminal of terminals) terminal.dispose();
     for (const context of contexts) for (const item of context.subscriptions) item.dispose();
-    if (ownsExternal) await new Promise(resolve => external.close(resolve));
+    if (external.listening) await new Promise(resolve => external.close(resolve));
     if (path.dirname(root) !== path.resolve(os.tmpdir()) || !path.basename(root).startsWith('hugo-desk-editor-')) {
       throw new Error('Unexpected temporary fixture path; refusing recursive cleanup.');
     }

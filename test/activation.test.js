@@ -50,9 +50,12 @@ test('activation wires every contributed command and preserves the settings cont
   assert.equal(views.get('blogExplorer.content').description, 'Drafts');
   content.clearFilter();
   assert.equal(views.get('blogExplorer.content').description, undefined);
-  assert.equal(views.get('blogExplorer.server').description, 'Stopped');
+  assert.equal(views.get('blogExplorer.server').description, undefined);
   assert.deepEqual(Object.fromEntries(Object.entries(manifest.contributes.configuration.properties)
     .map(([key, value]) => [key, value.default])), {
+    'blogExplorer.hugoPath': '',
+    'blogExplorer.serverPort': 1313,
+    'blogExplorer.disableFastRender': false,
     'blogExplorer.previewLocation': 'beside',
     'blogExplorer.newFileTemplate': true,
     'blogExplorer.followActiveEditor': true

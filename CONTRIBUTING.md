@@ -21,7 +21,10 @@ Create a local `.vscode/launch.json` (this directory is ignored):
     "name": "Run Hugo Desk",
     "type": "extensionHost",
     "request": "launch",
-    "args": ["--extensionDevelopmentPath=${workspaceFolder}"]
+    "args": [
+      "--extensionDevelopmentPath=${workspaceFolder}",
+      "--disable-extension=local.hugo-desk"
+    ]
   }]
 }
 ```
@@ -32,6 +35,12 @@ fixture to a disposable directory before testing file operations. Reload that
 development window after editing JavaScript or `webview/preview.html`; relaunch
 after manifest changes. The preview's markup, styles, and browser script live
 together in that HTML file, which the extension loads and caches for the session.
+
+The launch argument disables the legacy `local.hugo-desk` installation in the
+development window. That old publisher ID can coexist with `gene891212.hugo-desk`
+and register the same commands and views, preventing the development extension
+from activating. If updating an existing launch configuration, stop debugging
+and start it again to apply the argument.
 
 Use a separate editor profile for packaged-build tests. Existing `blogExplorer.*`
 IDs require a migration plan before renaming.

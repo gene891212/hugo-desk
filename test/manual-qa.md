@@ -7,8 +7,8 @@ or off-path checks. The automated tests cover the parsers and Hugo URL mapping.
 | Claim or control | Functional check | Visual evidence |
 | --- | --- | --- |
 | Hugo Desk branding | Open the activity bar container and command palette | Container title, command category |
-| Normal server | Start from Content, then stop | Starting, Running, Stopped states |
-| Draft server | Start Debug, switch back to Normal, then stop | Debug state and draft preview |
+| Normal server | Click Start Hugo Server in Server, then stop | Starting and Running in the header, browser URL while running, two start rows after Stop |
+| Draft server | Click Start Hugo Server with Drafts, click the play icon beside Stop to switch to Normal, then stop | Running with Drafts in the header and draft preview, then Running and drafts excluded |
 | Preview follows | Open custom.md, Chinese bundle, explicit.md in turn | Correct title and local URL; editor keeps focus |
 | Preview stays closed | Close preview, then switch Markdown files | No tab reopens |
 | Search/filter | Filter Drafts, clear filter | Flat results, then normal tree |
@@ -19,7 +19,8 @@ or off-path checks. The automated tests cover the parsers and Hugo URL mapping.
 | Reload after Stop | Stop, reload, switch articles | No server starts; following stays off until Start |
 | Stop during startup | Start then immediately Stop, including while indexing | No delayed terminal creation, reopening or navigation |
 | Non-content editor | Start while editing a site file | Site homepage |
-| Missing Hugo | Launch with Hugo absent from PATH | Installation guidance, no 30-second port wait |
+| Missing Hugo | Launch with Hugo absent from PATH | Installation guidance with Install Hugo and Set Hugo Path, no terminal, no 30-second port wait |
+| Hugo Path | Set `blogExplorer.hugoPath` to a valid Hugo, then to a missing path; on Windows also a `.cmd` wrapper | Server and New File use that Hugo; the error names the path or asks for hugo.exe |
 | External server | Use Another Port, Use Existing, or Cancel on each OS | Another port first, external mode unknown, external process untouched |
 | Alternate port | Occupy 1313, start Debug on another port, switch Normal, Stop | Same alternate port for mode switch, drafts return 404, 1313 service survives |
 

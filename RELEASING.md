@@ -8,7 +8,7 @@ building a VSIX locally does not upload it to a registry.
 
 - Marketplace publisher and Open VSX namespace: `gene891212` (owner confirmed).
 - Extension ID: `gene891212.hugo-desk`; display name: **Hugo Desk**.
-- Version: `0.1.0`, marked as a preview. Registration and upload are separate
+- Version: `0.2.0`, marked as a preview. Registration and upload are separate
   for each registry; configured metadata does not establish a published listing.
 
 Source repository: https://github.com/gene891212/hugo-desk. The package author
@@ -68,7 +68,8 @@ VSIX; this automation was added afterward and applies to subsequent version tags
 ## Upload the validated artifact
 
 Before packaging, confirm the version and changelog date match the intended
-publication. Use the same `hugo-desk-0.1.0.vsix` on both registries.
+publication. Use the VSIX attached to the GitHub release, for example
+`hugo-desk-0.2.0.vsix`, on both registries.
 
 - Marketplace: open [Manage Publishers](https://marketplace.visualstudio.com/manage/publishers/),
   select `gene891212`, and upload the VSIX as a new Visual Studio Code extension.
@@ -81,7 +82,7 @@ publication. Use the same `hugo-desk-0.1.0.vsix` on both registries.
   ```powershell
   $env:OVSX_PAT = Read-Host 'Open VSX access token' -MaskInput
   try {
-      npx --yes ovsx publish ./hugo-desk-0.1.0.vsix
+      npx --yes ovsx publish ./hugo-desk-0.2.0.vsix
       if ($LASTEXITCODE -ne 0) { throw 'Open VSX publish failed' }
   } finally {
       Remove-Item Env:OVSX_PAT -ErrorAction SilentlyContinue

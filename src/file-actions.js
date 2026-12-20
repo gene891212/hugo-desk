@@ -1,6 +1,7 @@
 const vscode = require('vscode');
 const path = require('node:path');
-const { runHugo } = require('./hugo');
+const { runHugo, configuredHugoExecutable } = require('./hugo');
+const { reportHugoError } = require('./hugo-errors');
 const { pathExists, isSubPath, getSetting } = require('./workspace');
 const { AssetGroupItem } = require('./tree-items');
 
@@ -8,7 +9,7 @@ const DND_MIME_TYPE = 'application/vnd.code.tree.blogExplorer.content';
 
 // Each activation owns its clipboard and tree selection. File mutations use the
 // editor filesystem API, preserving overwrite protection and Trash behavior.
-function createFileActions({ provider, getSelection, invalidatePreview }) {
+function createFileActions({ provider, getSelection, invalidatePreview, outputChannel }) {
   let clipboard;
   function resolveDirectoryFor(item) {
     if (!item) return provider.contentRoot;
@@ -87,7 +88,7 @@ function createFileActions({ provider, getSelection, invalidatePreview }) {
 
   async function runHugoNew(projectRoot, relativeContentPath) {
     if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before running Hugo.');
-    await runHugo(['new', relativeContentPath], projectRoot.fsPath);
+    await runHugo(['new', relativeContentPath], projectRoot.fsPath, { executable: configuredHugoExecutable(vscode) });
     invalidatePreview();
   }
 
@@ -130,7 +131,7 @@ function createFileActions({ provider, getSelection, invalidatePreview }) {
           () => runHugoNew(projectRoot, relativeTarget)
         );
       } catch (error) {
-        void vscode.window.showErrorMessage(`Hugo Desk: ${error.message || error}`);
+        void reportHugoError(vscode, error, { outputChannel });
         return;
       }
     } else {
@@ -171,7 +172,7 @@ function createFileActions({ provider, getSelection, invalidatePreview }) {
         () => runHugoNew(projectRoot, relativeTarget)
       );
     } catch (error) {
-      void vscode.window.showErrorMessage(`Hugo Desk: ${error.message || error}`);
+      void reportHugoError(vscode, error, { outputChannel });
       return;
     }
 

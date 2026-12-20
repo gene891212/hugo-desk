@@ -4,11 +4,13 @@ const { SimpleGitProvider } = require('./git-provider');
 const { createServerController } = require('./server');
 const { createFileActions } = require('./file-actions');
 const { createPreviewController } = require('./preview');
-const { HugoPreviewResolver } = require('./hugo');
+const { HugoPreviewResolver, runHugo, configuredHugoExecutable } = require('./hugo');
 
 async function activate(context) {
   const outputChannel = vscode.window.createOutputChannel('Hugo Desk');
-  const previewResolver = new HugoPreviewResolver();
+  const previewResolver = new HugoPreviewResolver(
+    (args, root) => runHugo(args, root, { executable: configuredHugoExecutable(vscode) })
+  );
   const invalidatePreview = () => previewResolver.invalidate();
   let treeView;
   const provider = new BlogContentProvider({
@@ -17,7 +19,7 @@ async function activate(context) {
     onFilterChanged: filter => { treeView.description = filter?.label; }
   });
   const fileActions = createFileActions({
-    provider, getSelection: () => treeView.selection, invalidatePreview
+    provider, getSelection: () => treeView.selection, invalidatePreview, outputChannel
   });
   treeView = vscode.window.createTreeView('blogExplorer.content', {
     treeDataProvider: provider,

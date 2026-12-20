@@ -1,20 +1,53 @@
+const os = require('node:os');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { parse } = require('csv-parse/sync');
 
-function runHugo(args, projectRoot) {
+const HUGO_UNAVAILABLE = 'HUGO_UNAVAILABLE';
+
+// Reads blogExplorer.hugoPath (user settings only). Empty means `hugo` on PATH;
+// a leading ~ expands to the home directory, as it would in a shell.
+function configuredHugoExecutable(vscode) {
+  const value = vscode.workspace.getConfiguration('blogExplorer').get('hugoPath');
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed) return 'hugo';
+  return trimmed === '~' || /^~[\\/]/.test(trimmed) ? path.join(os.homedir(), trimmed.slice(1)) : trimmed;
+}
+
+function unavailableReason(code, executable) {
+  const custom = executable !== 'hugo';
+  if (code === 'ENOENT') {
+    return custom
+      ? `Hugo was not found at "${executable}". Check the Hugo Desk: Hugo Path setting.`
+      : 'Hugo was not found on PATH. Install Hugo, or set Hugo Desk: Hugo Path to its full path. After installing, quit and reopen your editor.';
+  }
+  // POSIX: missing execute permission, or the path is a directory.
+  if (code === 'EACCES') return `"${executable}" cannot be run. Check that it is the Hugo executable and has execute permission.`;
+  // Windows refuses .cmd/.bat wrappers without a shell; Hugo Desk never adds one.
+  if (code === 'EINVAL') return `"${executable}" cannot be run directly. Set Hugo Desk: Hugo Path to hugo.exe.`;
+  return undefined;
+}
+
+function runHugo(args, projectRoot, { executable = 'hugo', timeout = 30000 } = {}) {
   return new Promise((resolve, reject) => {
-    execFile('hugo', args, {
-      cwd: projectRoot, windowsHide: true, timeout: 30000, maxBuffer: 16 * 1024 * 1024
-    }, (error, stdout, stderr) => {
-      if (!error) return resolve(stdout);
-      const reason = error.code === 'ENOENT'
-        ? 'Hugo was not found. Install Hugo, add it to PATH, then restart your editor.'
-        : error.killed
-          ? 'Hugo took longer than 30 seconds. Check the project configuration and dependencies.'
-          : stderr?.trim() || error.message;
-      reject(new Error(reason));
-    });
+    const fail = (error, stderr) => {
+      const unavailable = unavailableReason(error.code, executable);
+      const reason = unavailable
+        || (error.killed
+          ? `Hugo took longer than ${Math.ceil(timeout / 1000)} seconds. Check the project configuration and dependencies.`
+          : stderr?.trim() || error.message);
+      const failure = new Error(reason);
+      if (unavailable) failure.code = HUGO_UNAVAILABLE;
+      reject(failure);
+    };
+    try {
+      execFile(executable, args, {
+        cwd: projectRoot, windowsHide: true, timeout, maxBuffer: 16 * 1024 * 1024
+      }, (error, stdout, stderr) => (error ? fail(error, stderr) : resolve(stdout)));
+    } catch (error) {
+      // Some Node versions throw EINVAL synchronously for Windows batch files.
+      fail(error);
+    }
   });
 }
 
@@ -89,4 +122,7 @@ function externalServerChoices() {
   return ['Use Another Port', 'Use Existing', 'Cancel'];
 }
 
-module.exports = { runHugo, parsePageList, localPath, HugoPreviewResolver, externalServerChoices };
+module.exports = {
+  runHugo, configuredHugoExecutable, HUGO_UNAVAILABLE,
+  parsePageList, localPath, HugoPreviewResolver, externalServerChoices
+};

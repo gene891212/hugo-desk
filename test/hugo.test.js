@@ -1,7 +1,13 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
-const { parsePageList, localPath, HugoPreviewResolver, externalServerChoices, runHugo } = require('../src/hugo');
+const {
+  parsePageList, localPath, HugoPreviewResolver, externalServerChoices, runHugo,
+  configuredHugoExecutable, HUGO_UNAVAILABLE
+} = require('../src/hugo');
+const { reportHugoError, INSTALL_URL } = require('../src/hugo-errors');
 
 const root = path.resolve('example-site');
 const csv = 'path,title,permalink\r\n' +
@@ -59,9 +65,87 @@ test('missing Hugo fails immediately with installation guidance', async () => {
   const previousPath = process.env.PATH;
   process.env.PATH = '';
   try {
-    await assert.rejects(runHugo(['version'], __dirname), /Install Hugo, add it to PATH/);
+    await assert.rejects(runHugo(['version'], __dirname), error => error.code === HUGO_UNAVAILABLE
+      && /not found on PATH\. Install Hugo, or set Hugo Desk: Hugo Path/.test(error.message));
   } finally {
     if (previousPath === undefined) delete process.env.PATH;
     else process.env.PATH = previousPath;
   }
+});
+
+test('a configured Hugo path that does not exist names the path and the setting', async () => {
+  const missing = path.join(os.tmpdir(), 'hugo-desk-missing', 'hugo');
+  await assert.rejects(runHugo(['version'], __dirname, { executable: missing }), error =>
+    error.code === HUGO_UNAVAILABLE && error.message.includes(`"${missing}"`) && /Hugo Path setting/.test(error.message));
+});
+
+test('Hugo failures report stderr, and a slow command reports the timeout', async () => {
+  const node = process.execPath;
+  await assert.rejects(runHugo(['-e', 'console.error("  boom  "); process.exit(2)'], __dirname, { executable: node }),
+    error => error.message === 'boom' && error.code === undefined);
+  await assert.rejects(runHugo(['-e', 'setTimeout(() => {}, 10000)'], __dirname, { executable: node, timeout: 200 }),
+    /took longer than 1 seconds/);
+});
+
+test('an unrunnable file is reported as unavailable on every platform', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hugo-desk-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // Windows rejects batch wrappers without a shell; POSIX rejects files without +x.
+  const wrapper = path.join(dir, process.platform === 'win32' ? 'hugo.cmd' : 'hugo');
+  fs.writeFileSync(wrapper, process.platform === 'win32' ? '@echo off\r\n' : '#!/bin/sh\n', { mode: 0o644 });
+  await assert.rejects(runHugo(['version'], __dirname, { executable: wrapper }), error =>
+    error.code === HUGO_UNAVAILABLE && error.message.startsWith(`"${wrapper}" cannot be run`)
+    && (process.platform !== 'win32' || /hugo\.exe/.test(error.message)));
+});
+
+test('the Hugo path setting defaults to PATH, trims and expands ~', () => {
+  const host = value => ({ workspace: { getConfiguration: section => {
+    assert.equal(section, 'blogExplorer');
+    return { get: key => (key === 'hugoPath' ? value : undefined) };
+  } } });
+  assert.equal(configuredHugoExecutable(host(undefined)), 'hugo');
+  assert.equal(configuredHugoExecutable(host('   ')), 'hugo');
+  assert.equal(configuredHugoExecutable(host(42)), 'hugo');
+  assert.equal(configuredHugoExecutable(host(' /opt/hugo/bin/hugo ')), '/opt/hugo/bin/hugo');
+  assert.equal(configuredHugoExecutable(host('~/bin/hugo')), path.join(os.homedir(), 'bin/hugo'));
+  assert.equal(configuredHugoExecutable(host('~user/hugo')), '~user/hugo');
+});
+
+test('Hugo errors log to Output and offer install, settings or Output actions', async () => {
+  const calls = [];
+  let choice;
+  const host = {
+    window: {
+      showErrorMessage: (...args) => { calls.push(['error', ...args]); return Promise.resolve(choice); },
+      showWarningMessage: (...args) => { calls.push(['warning', ...args]); return Promise.resolve(choice); }
+    },
+    env: { openExternal: async uri => calls.push(['open', uri]) },
+    Uri: { parse: value => value },
+    commands: { executeCommand: async (...args) => calls.push(['command', ...args]) }
+  };
+  const lines = [];
+  const outputChannel = { appendLine: line => lines.push(line), show: () => calls.push(['output']) };
+  const unavailable = Object.assign(new Error('Hugo was not found on PATH.'), { code: HUGO_UNAVAILABLE });
+
+  choice = 'Install Hugo';
+  await reportHugoError(host, unavailable, { outputChannel });
+  choice = 'Set Hugo Path';
+  await reportHugoError(host, unavailable, { outputChannel, severity: 'warning' });
+  choice = 'Show Output';
+  await reportHugoError(host, new Error('line 1\nline 2'), { outputChannel });
+  choice = undefined;
+  await reportHugoError(host, new Error('no channel'));
+
+  assert.deepEqual(calls, [
+    ['error', 'Hugo Desk: Hugo was not found on PATH.', 'Install Hugo', 'Set Hugo Path'],
+    ['open', INSTALL_URL],
+    ['warning', 'Hugo Desk: Hugo was not found on PATH.', 'Install Hugo', 'Set Hugo Path'],
+    ['command', 'workbench.action.openSettings', 'blogExplorer.hugoPath'],
+    ['error', 'Hugo Desk: line 1\nline 2', 'Show Output'],
+    ['output'],
+    ['error', 'Hugo Desk: no channel']
+  ]);
+  assert.deepEqual(lines, [
+    'Hugo Desk: Hugo was not found on PATH.', 'Hugo Desk: Hugo was not found on PATH.', 'Hugo Desk: line 1\nline 2'
+  ]);
 });

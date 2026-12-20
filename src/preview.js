@@ -2,6 +2,7 @@ const path = require('node:path');
 const { readFileSync } = require('node:fs');
 const { getSetting, isUnderContent } = require('./workspace');
 const { HUGO_PORT } = require('./server');
+const { reportHugoError } = require('./hugo-errors');
 
 // Panel, navigation and in-flight start state belong to one extension activation.
 function createPreviewController(vscode, { getProjectRoot, server, previewResolver, outputChannel }) {
@@ -185,8 +186,8 @@ function createPreviewController(vscode, { getProjectRoot, server, previewResolv
 
   function reportPreviewError(error) {
     const message = `Hugo Desk: ${error.message || error}`;
-    outputChannel?.appendLine(message);
-    if (message !== lastPreviewError) void vscode.window.showWarningMessage(message);
+    if (message === lastPreviewError) outputChannel?.appendLine(message);
+    else void reportHugoError(vscode, error, { outputChannel, severity: 'warning' });
     lastPreviewError = message;
   }
 
@@ -256,7 +257,7 @@ function createPreviewController(vscode, { getProjectRoot, server, previewResolv
         }
       );
     } catch (error) {
-      if (version === startVersion) void vscode.window.showErrorMessage(`Hugo Desk: ${error.message || error}`);
+      if (version === startVersion) void reportHugoError(vscode, error, { outputChannel });
     }
   }
 
